@@ -1,0 +1,13 @@
+services:
+  pixel-qa:
+    build: .
+    container_name: pixel-qa
+    ports:
+      - "6080:6080"   # noVNC  → http://localhost:6080/vnc_lite.html
+      - "8080:8080"   # Chat UI → http://localhost:8080
+    env_file:
+      - .env
+    volumes:
+      - ./runs:/tmp/runs               # screenshots + reports persist on Mac
+    stdin_open: true
+    tty: true

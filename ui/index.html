@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Pixel QA Agent</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+      background: #0d1117;
+      color: #c9d1d9;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 14px 20px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { font-size: 15px; color: #58a6ff; }
+    header .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 20px;
+      background: #21262d;
+      color: #8b949e;
+    }
+    header .badge.running {
+      background: #1f4d2a;
+      color: #3fb950;
+    }
+    header .vnc-link {
+      margin-left: auto;
+      font-size: 12px;
+      color: #58a6ff;
+      text-decoration: none;
+    }
+    header .vnc-link:hover { text-decoration: underline; }
+
+    #log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px;
+      font-size: 13px;
+      line-height: 1.7;
+      background: #0d1117;
+    }
+
+    .log-line { white-space: pre-wrap; word-break: break-word; }
+    .log-line.step    { color: #58a6ff; }
+    .log-line.obs     { color: #c9d1d9; }
+    .log-line.action  { color: #3fb950; }
+    .log-line.warn    { color: #d29922; }
+    .log-line.result  { color: #3fb950; font-weight: bold; }
+    .log-line.fail    { color: #f85149; font-weight: bold; }
+    .log-line.divider { color: #30363d; }
+
+    #input-area {
+      padding: 14px 20px;
+      background: #161b22;
+      border-top: 1px solid #30363d;
+      display: flex;
+      gap: 10px;
+    }
+
+    #task-input {
+      flex: 1;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #c9d1d9;
+      font-family: inherit;
+      font-size: 13px;
+      padding: 10px 14px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    #task-input:focus { border-color: #58a6ff; }
+    #task-input::placeholder { color: #484f58; }
+
+    button {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: inherit;
+      cursor: pointer;
+      font-weight: 600;
+      transition: opacity 0.2s;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    #run-btn  { background: #238636; color: #fff; }
+    #run-btn:hover:not(:disabled)  { background: #2ea043; }
+    #stop-btn { background: #b62324; color: #fff; }
+    #stop-btn:hover:not(:disabled) { background: #da3633; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🤖 Pixel QA Agent</h1>
+  <span id="status-badge" class="badge">idle</span>
+  <a class="vnc-link" href="http://localhost:6080/vnc_lite.html" target="_blank">
+    👁️ Watch browser →
+  </a>
+</header>
+
+<div id="log"><span style="color:#484f58">Type a task below and click Run. Watch the browser live at the link above.</span></div>
+
+<div id="input-area">
+  <input
+    id="task-input"
+    type="text"
+    placeholder="e.g. log in as standard_user and add the backpack to cart then checkout"
+    autocomplete="off"
+  />
+  <button id="run-btn" onclick="runTask()">▶ Run</button>
+  <button id="stop-btn" onclick="stopTask()" disabled>■ Stop</button>
+</div>
+
+<script>
+  const log   = document.getElementById('log')
+  const input = document.getElementById('task-input')
+  const badge = document.getElementById('status-badge')
+  const runBtn  = document.getElementById('run-btn')
+  const stopBtn = document.getElementById('stop-btn')
+
+  let evtSource = null
+
+  function classify(line) {
+    if (line.includes('Step ') && line.includes('|')) return 'step'
+    if (line.includes('👁️')) return 'obs'
+    if (line.includes('→')) return 'action'
+    if (line.includes('⚠️') || line.includes('🛑') || line.includes('⏳')) return 'warn'
+    if (line.includes('✅') || line.includes('PASS')) return 'result'
+    if (line.includes('❌') || line.includes('FAIL')) return 'fail'
+    if (line.startsWith('  ===') || line.startsWith('===')) return 'divider'
+    return 'obs'
+  }
+
+  function appendLine(line) {
+    if (!line.trim()) return
+    const el = document.createElement('div')
+    el.className = 'log-line ' + classify(line)
+    el.textContent = line
+    log.appendChild(el)
+    log.scrollTop = log.scrollHeight
+  }
+
+  function setRunning(running) {
+    runBtn.disabled  = running
+    stopBtn.disabled = !running
+    badge.textContent = running ? 'running' : 'idle'
+    badge.className = running ? 'badge running' : 'badge'
+  }
+
+  async function runTask() {
+    const task = input.value.trim()
+    if (!task) return
+
+    log.innerHTML = ''
+    appendLine(`📋 Task: ${task}`)
+    setRunning(true)
+
+    // Start SSE stream
+    if (evtSource) evtSource.close()
+    evtSource = new EventSource('/stream')
+    evtSource.onmessage = e => appendLine(e.data)
+
+    // POST to start agent
+    const res = await fetch('/run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({task})
+    })
+
+    if (!res.ok) {
+      const err = await res.json()
+      appendLine(`❌ ${err.error}`)
+      setRunning(false)
+      return
+    }
+
+    // Poll until done
+    const poll = setInterval(async () => {
+      const s = await fetch('/status').then(r => r.json())
+      if (!s.running) {
+        clearInterval(poll)
+        if (evtSource) evtSource.close()
+        setRunning(false)
+      }
+    }, 1000)
+  }
+
+  async function stopTask() {
+    await fetch('/stop', {method: 'POST'})
+    setRunning(false)
+  }
+
+  // Run on Enter
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') runTask()
+  })
+</script>
+</body>
+</html>
