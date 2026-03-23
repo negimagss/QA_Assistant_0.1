@@ -1,0 +1,24 @@
+# Copy this to terraform.tfvars and fill in your values.
+# Never commit terraform.tfvars — it's in .gitignore.
+
+region  = "us-east-1"
+project = "qa-agent"
+env     = "dev"
+
+# Instance sizing
+nginx_instance_type  = "t3.micro"
+agent_instance_type  = "t3.medium"    # swap to g5.xlarge for GPU/Qwen-VL
+agent_use_spot       = true
+agent_spot_max_price = ""             # empty = cap at on-demand price
+
+# Your Docker image (build + push to ECR first, or use Docker Hub)
+agent_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/qa-agent:latest"
+
+# SSM Parameter Store path for GEMINI_API_KEY
+# Create it first:
+#   aws ssm put-parameter --name /qa-agent/GEMINI_API_KEY \
+#     --value "YOUR_KEY" --type SecureString --region us-east-1
+gemini_api_key_ssm_path = "/qa-agent/GEMINI_API_KEY"
+
+# Optional — leave empty to use SSM Session Manager instead of SSH
+key_name = ""
